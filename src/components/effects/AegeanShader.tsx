@@ -3,26 +3,33 @@
 import { useEffect, useRef } from "react";
 
 /**
- * AegeanShader — Mercedes G-Class inspired premium glossy shape.
+ * AegeanShader — Mercedes showroom panel (no central shape).
  *
- * The deepsea panel now features a single large organic shape with
- * the look of fresh Mercedes "China Blue" / midnight-blue car paint:
- *   - Deep almost-black base transitioning to a faint blue tint at top
- *   - Strong bright white specular highlight along the top edge (like
- *     showroom lighting on a freshly polished car)
- *   - A slow-moving light streak sweeping across the surface — the
- *     classic "spotlight passing over lacquered metal" effect
- *   - Soft reflection beneath the shape for added depth
+ * Just a deep midnight-blue premium surface that looks like freshly
+ * polished Mercedes G-Class car paint, with a slow spotlight sweeping
+ * across it. No central blob, no organic shape — the entire panel IS
+ * the glossy surface.
  *
- * The shape is static at rest; the only motion is the slow light
- * streak sweeping across. The mouse adds a subtle magnetic lift
- * (preserves the previous interaction behaviour).
+ * Layers:
+ *   1. Background: deep almost-black navy gradient (showroom shadow)
+ *   2. Faint cool ceiling glow from the top
+ *   3. Subtle vertical "lacquer" gradient giving the surface depth
+ *      (slightly brighter at top, almost-black at bottom)
+ *   4. Strong white specular highlight along the TOP EDGE of the panel
+ *      — like the showroom light catching the top of a polished car
+ *   5. Slow-moving vertical light streak sweeping left-to-right across
+ *      the panel (the classic spotlight passing over lacquered metal)
+ *   6. A subtle horizontal "horizon" reflection line in the upper third
+ *      for that polished-floor premium feel
+ *
+ * Mouse adds a soft brightness bulge near the cursor — the surface
+ * subtly brightens where you hover, like a hand near polished paint.
  */
 
 interface MouseState {
   x: number;
   y: number;
-  inside: boolean;
+  active: number; // 0..1
 }
 
 export default function AegeanShader() {
@@ -43,134 +50,7 @@ export default function AegeanShader() {
     let height = 0;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const mouse: MouseState = { x: 0, y: 0, inside: false };
-
-    let currentY = 0;
-    let targetY = 0;
-    const MAX_LIFT_RATIO = 0.22;
-
-    let currentTilt = 0;
-    let targetTilt = 0;
-
-    let shapeRadius = 0;
-    let shapeCenterX = 0;
-    let shapeRestY = 0;
-
-    // Offscreen pre-rendered shape (rebuilt on resize only)
-    const off = document.createElement("canvas");
-    const offCtx = off.getContext("2d");
-    if (!offCtx) return;
-
-    // Perturbations used to build the organic outline — kept constant
-    // so the shape itself never morphs, only translates.
-    const perturbations = [
-      { freq: 2, amp: 0.07, phase: 0 },
-      { freq: 3, amp: 0.045, phase: 1.1 },
-      { freq: 5, amp: 0.025, phase: 2.3 },
-    ];
-
-    const buildPath = (cx: number, cy: number, baseR: number) => {
-      const points = 80;
-      offCtx.beginPath();
-      for (let i = 0; i <= points; i++) {
-        const angle = (i / points) * Math.PI * 2;
-        let r = baseR;
-        for (const p of perturbations) {
-          r += baseR * p.amp * Math.sin(angle * p.freq + p.phase);
-        }
-        const x = cx + Math.cos(angle) * r;
-        const y = cy + Math.sin(angle) * r;
-        if (i === 0) offCtx.moveTo(x, y);
-        else offCtx.lineTo(x, y);
-      }
-      offCtx.closePath();
-    };
-
-    const renderShapeToOffscreen = () => {
-      const margin = Math.max(80, height * MAX_LIFT_RATIO + 60);
-      off.width = Math.floor(width * dpr);
-      off.height = Math.floor((height + margin * 2) * dpr);
-      offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      offCtx.clearRect(0, 0, width, height + margin * 2);
-
-      const cx = width / 2;
-      const cy = margin + shapeRestY;
-      const baseR = shapeRadius;
-
-      // 1. Main fill — Mercedes midnight blue vertical gradient
-      buildPath(cx, cy, baseR);
-      const grad = offCtx.createLinearGradient(0, cy - baseR, 0, cy + baseR);
-      grad.addColorStop(0, "#1a3a5c");   // faint blue tint at top
-      grad.addColorStop(0.25, "#0f2742"); // midnight blue
-      grad.addColorStop(0.6, "#071728");  // very deep navy
-      grad.addColorStop(1, "#020910");    // almost black at bottom
-      offCtx.fillStyle = grad;
-      offCtx.fill();
-
-      // 2. Strong white specular highlight along the top edge
-      offCtx.save();
-      buildPath(cx, cy, baseR);
-      offCtx.clip();
-
-      // Wide soft top highlight
-      const hl1 = offCtx.createLinearGradient(0, cy - baseR, 0, cy - baseR * 0.1);
-      hl1.addColorStop(0, "rgba(255, 255, 255, 0.85)");
-      hl1.addColorStop(0.3, "rgba(255, 255, 255, 0.35)");
-      hl1.addColorStop(0.7, "rgba(180, 220, 255, 0.12)");
-      hl1.addColorStop(1, "rgba(255, 255, 255, 0)");
-      offCtx.fillStyle = hl1;
-      offCtx.fillRect(cx - baseR * 1.2, cy - baseR, baseR * 2.4, baseR * 1.0);
-
-      // Bright thin "ribbon" of light at the very top edge
-      const hl2 = offCtx.createLinearGradient(0, cy - baseR, 0, cy - baseR * 0.7);
-      hl2.addColorStop(0, "rgba(255, 255, 255, 1)");
-      hl2.addColorStop(0.5, "rgba(220, 240, 255, 0.6)");
-      hl2.addColorStop(1, "rgba(255, 255, 255, 0)");
-      offCtx.fillStyle = hl2;
-      offCtx.fillRect(cx - baseR * 1.1, cy - baseR, baseR * 2.2, baseR * 0.3);
-
-      // Inner blue glow near top — gives the paint "depth"
-      const glow = offCtx.createRadialGradient(
-        cx, cy - baseR * 0.4, 0,
-        cx, cy - baseR * 0.4, baseR * 0.7
-      );
-      glow.addColorStop(0, "rgba(80, 150, 220, 0.25)");
-      glow.addColorStop(1, "rgba(80, 150, 220, 0)");
-      offCtx.fillStyle = glow;
-      offCtx.fillRect(cx - baseR, cy - baseR, baseR * 2, baseR * 1.2);
-
-      // Subtle bottom reflection — like the shape is sitting on glass
-      const refl = offCtx.createLinearGradient(0, cy + baseR * 0.5, 0, cy + baseR);
-      refl.addColorStop(0, "rgba(60, 110, 180, 0)");
-      refl.addColorStop(1, "rgba(60, 110, 180, 0.18)");
-      offCtx.fillStyle = refl;
-      offCtx.fillRect(cx - baseR, cy + baseR * 0.5, baseR * 2, baseR * 0.5);
-
-      offCtx.restore();
-
-      // 3. Crisp edge highlight along the top arc — polished metal edge
-      offCtx.save();
-      offCtx.beginPath();
-      const arcStart = Math.PI * 1.1;
-      const arcEnd = Math.PI * 1.9;
-      for (let i = 0; i <= 50; i++) {
-        const t = i / 50;
-        const angle = arcStart + (arcEnd - arcStart) * t;
-        let r = baseR + 0.5;
-        for (const p of perturbations) {
-          r += baseR * p.amp * Math.sin(angle * p.freq + p.phase);
-        }
-        const x = cx + Math.cos(angle) * r;
-        const y = cy + Math.sin(angle) * r;
-        if (i === 0) offCtx.moveTo(x, y);
-        else offCtx.lineTo(x, y);
-      }
-      offCtx.strokeStyle = "rgba(255, 255, 255, 0.65)";
-      offCtx.lineWidth = 1.5;
-      offCtx.lineCap = "round";
-      offCtx.stroke();
-      offCtx.restore();
-    };
+    const mouse: MouseState = { x: 0, y: 0, active: 0 };
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -180,117 +60,115 @@ export default function AegeanShader() {
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      shapeRadius = Math.min(width * 0.34, height * 0.44);
-      shapeCenterX = width / 2;
-      shapeRestY = height * 0.55;
-
-      renderShapeToOffscreen();
     };
 
-    // Background — very deep almost-black navy (Mercedes showroom shadow)
+    // --- Background: deep almost-black navy (showroom shadow) ---
     const drawBackground = () => {
+      // Base vertical gradient — almost black with the faintest hint of blue
       const g = ctx.createLinearGradient(0, 0, 0, height);
-      g.addColorStop(0, "#040a14");
-      g.addColorStop(0.5, "#02060d");
-      g.addColorStop(1, "#010305");
+      g.addColorStop(0, "#0a1b2e");   // faint midnight blue at top
+      g.addColorStop(0.4, "#05101d"); // deep navy
+      g.addColorStop(1, "#01070d");   // almost black at bottom
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, width, height);
 
-      // Faint cool glow from the top — ceiling light in a showroom
+      // Faint cool ceiling glow from top-center (showroom light)
       const cx = width * 0.5;
-      const cy = height * 0.15;
-      const r = Math.max(width, height) * 0.5;
+      const cy = height * 0.0;
+      const r = Math.max(width, height) * 0.55;
       const g2 = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-      g2.addColorStop(0, "rgba(60, 120, 200, 0.10)");
-      g2.addColorStop(1, "rgba(60, 120, 200, 0)");
+      g2.addColorStop(0, "rgba(80, 140, 220, 0.16)");
+      g2.addColorStop(1, "rgba(80, 140, 220, 0)");
       ctx.fillStyle = g2;
       ctx.fillRect(0, 0, width, height);
     };
 
-    // Moving light streak — sweeps slowly left-to-right across the
-    // surface of the shape (spotlight passing over car paint).
-    const drawLightStreak = (t: number, shapeOffsetY: number, tilt: number) => {
-      const margin = Math.max(80, height * MAX_LIFT_RATIO + 60);
-      const cx = shapeCenterX;
-      const cy = shapeRestY - shapeOffsetY + margin;
-      const baseR = shapeRadius;
+    // --- Specular highlight along the TOP edge of the panel ---
+    // Like showroom light catching the top of a polished car.
+    const drawTopHighlight = () => {
+      const h = height * 0.18;
+      const hl = ctx.createLinearGradient(0, 0, 0, h);
+      hl.addColorStop(0, "rgba(255, 255, 255, 0.18)");
+      hl.addColorStop(0.4, "rgba(200, 230, 255, 0.07)");
+      hl.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = hl;
+      ctx.fillRect(0, 0, width, h);
 
-      const cycle = 9000; // 9 seconds per sweep
-      const phase = (t % cycle) / cycle;
-      const streakX = cx - baseR * 1.5 + phase * baseR * 3;
+      // Thin bright ribbon at the very top edge
+      const ribbon = ctx.createLinearGradient(0, 0, 0, 6);
+      ribbon.addColorStop(0, "rgba(255, 255, 255, 0.45)");
+      ribbon.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = ribbon;
+      ctx.fillRect(0, 0, width, 6);
+    };
 
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate((tilt * 6 * Math.PI) / 180);
-      ctx.translate(-cx, -cy);
+    // --- Subtle horizon reflection line (polished-floor feel) ---
+    const drawHorizon = (t: number) => {
+      const y = height * 0.32 + Math.sin(t * 0.0003) * 4;
+      const grad = ctx.createLinearGradient(0, y - 1, 0, y + 1);
+      grad.addColorStop(0, "rgba(180, 220, 255, 0)");
+      grad.addColorStop(0.5, "rgba(180, 220, 255, 0.12)");
+      grad.addColorStop(1, "rgba(180, 220, 255, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, y - 1, width, 2);
+    };
 
-      // Re-build the shape path on the main canvas to clip
-      const points = 80;
-      ctx.beginPath();
-      for (let i = 0; i <= points; i++) {
-        const angle = (i / points) * Math.PI * 2;
-        let r = baseR;
-        for (const p of perturbations) {
-          r += baseR * p.amp * Math.sin(angle * p.freq + p.phase);
-        }
-        const x = cx + Math.cos(angle) * r;
-        const y = cy + Math.sin(angle) * r;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.clip();
+    // --- Slow light streak sweeping left-to-right across the panel ---
+    // The classic "spotlight passing over lacquered metal" effect.
+    const drawLightStreak = (t: number) => {
+      const cycle = 11000; // 11s per full sweep
+      const phase = (t % cycle) / cycle; // 0..1
+      const streakX = -width * 0.2 + phase * width * 1.4;
 
-      // Vertical streak with strong white core
-      const streakGrad = ctx.createLinearGradient(
-        streakX - 60, 0,
-        streakX + 60, 0
+      // Wide soft streak
+      const wide = ctx.createLinearGradient(
+        streakX - 140, 0,
+        streakX + 140, 0
       );
-      streakGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
-      streakGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.35)");
-      streakGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = streakGrad;
-      ctx.fillRect(streakX - 60, cy - baseR, 120, baseR * 2);
+      wide.addColorStop(0, "rgba(180, 220, 255, 0)");
+      wide.addColorStop(0.5, "rgba(180, 220, 255, 0.07)");
+      wide.addColorStop(1, "rgba(180, 220, 255, 0)");
+      ctx.fillStyle = wide;
+      ctx.fillRect(streakX - 140, 0, 280, height);
 
       // Bright thin center line of the streak
-      const centerGrad = ctx.createLinearGradient(
-        streakX - 12, 0,
-        streakX + 12, 0
+      const center = ctx.createLinearGradient(
+        streakX - 24, 0,
+        streakX + 24, 0
       );
-      centerGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
-      centerGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.75)");
-      centerGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = centerGrad;
-      ctx.fillRect(streakX - 12, cy - baseR, 24, baseR * 2);
+      center.addColorStop(0, "rgba(255, 255, 255, 0)");
+      center.addColorStop(0.5, "rgba(255, 255, 255, 0.22)");
+      center.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = center;
+      ctx.fillRect(streakX - 24, 0, 48, height);
+    };
 
-      ctx.restore();
+    // --- Mouse brightness bulge (subtle "hand near polished paint") ---
+    const drawMouseGlow = () => {
+      if (mouse.active < 0.02) return;
+      const r = 280;
+      const g = ctx.createRadialGradient(
+        mouse.x, mouse.y, 0,
+        mouse.x, mouse.y, r
+      );
+      g.addColorStop(0, `rgba(180, 220, 255, ${0.10 * mouse.active})`);
+      g.addColorStop(1, "rgba(180, 220, 255, 0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(mouse.x - r, mouse.y - r, r * 2, r * 2);
     };
 
     let lastTs = performance.now();
     const step = (ts: number) => {
       const dt = Math.min(48, ts - lastTs);
       lastTs = ts;
-
-      const lerpFactor = 1 - Math.pow(0.001, dt / 1000);
-      currentY += (targetY - currentY) * lerpFactor;
-      currentTilt += (targetTilt - currentTilt) * lerpFactor;
+      mouse.active *= 0.97;
 
       ctx.clearRect(0, 0, width, height);
       drawBackground();
-
-      // Draw the pre-rendered glossy shape
-      const margin = Math.max(80, height * MAX_LIFT_RATIO + 60);
-      ctx.save();
-      ctx.translate(shapeCenterX, shapeRestY - currentY + margin);
-      ctx.rotate((currentTilt * 6 * Math.PI) / 180);
-      ctx.translate(-shapeCenterX, -(shapeRestY + margin));
-      ctx.globalAlpha = 1;
-      ctx.drawImage(off, 0, 0, width, height + margin * 2);
-      ctx.restore();
-
-      // Draw the moving light streak on top, clipped to the shape
-      drawLightStreak(ts, currentY, currentTilt);
+      drawTopHighlight();
+      drawHorizon(ts);
+      drawLightStreak(ts);
+      drawMouseGlow();
 
       rafRef.current = requestAnimationFrame(step);
     };
@@ -298,43 +176,25 @@ export default function AegeanShader() {
     const renderStatic = () => {
       ctx.clearRect(0, 0, width, height);
       drawBackground();
-      const margin = Math.max(80, height * MAX_LIFT_RATIO + 60);
-      ctx.drawImage(off, 0, 0, width, height + margin * 2);
-      drawLightStreak(0, 0, 0);
+      drawTopHighlight();
+      drawHorizon(0);
+      drawLightStreak(0);
+      drawMouseGlow();
     };
 
     const onMouseMove = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
-      if (x < 0 || y < 0 || x > width || y > height) {
-        if (mouse.inside) {
-          mouse.inside = false;
-          targetY = 0;
-          targetTilt = 0;
-        }
-        return;
-      }
+      if (x < -100 || y < -100 || x > width + 100 || y > height + 100) return;
       mouse.x = x;
       mouse.y = y;
-      if (!mouse.inside) mouse.inside = true;
-
-      const normY = 1 - (y / height);
-      targetY = normY * height * MAX_LIFT_RATIO;
-      const normX = (x / width) * 2 - 1;
-      targetTilt = normX;
-    };
-
-    const onMouseLeave = () => {
-      mouse.inside = false;
-      targetY = 0;
-      targetTilt = 0;
+      mouse.active = Math.min(1, mouse.active + 0.15);
     };
 
     resize();
     window.addEventListener("resize", resize);
     window.addEventListener("mousemove", onMouseMove, { passive: true });
-    window.addEventListener("mouseout", onMouseLeave, { passive: true });
 
     if (prefersReduced) {
       renderStatic();
@@ -345,7 +205,6 @@ export default function AegeanShader() {
     return () => {
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseout", onMouseLeave);
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
