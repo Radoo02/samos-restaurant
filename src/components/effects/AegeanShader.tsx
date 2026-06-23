@@ -3,33 +3,25 @@
 import { useEffect, useRef } from "react";
 
 /**
- * AegeanShader — Mercedes showroom panel (no central shape).
+ * AegeanShader — Mercedes showroom panel with cursor flashlight.
  *
- * Just a deep midnight-blue premium surface that looks like freshly
- * polished Mercedes G-Class car paint, with a slow spotlight sweeping
- * across it. No central blob, no organic shape — the entire panel IS
- * the glossy surface.
+ * The deepsea panel is a deep midnight-blue premium surface that
+ * looks like freshly polished Mercedes G-Class car paint.
  *
- * Layers:
- *   1. Background: deep almost-black navy gradient (showroom shadow)
- *   2. Faint cool ceiling glow from the top
- *   3. Subtle vertical "lacquer" gradient giving the surface depth
- *      (slightly brighter at top, almost-black at bottom)
- *   4. Strong white specular highlight along the TOP EDGE of the panel
- *      — like the showroom light catching the top of a polished car
- *   5. Slow-moving vertical light streak sweeping left-to-right across
- *      the panel (the classic spotlight passing over lacquered metal)
- *   6. A subtle horizontal "horizon" reflection line in the upper third
- *      for that polished-floor premium feel
+ * At rest: completely static. No lines, no moving streaks, no
+ * animation. Just a calm glossy dark surface.
  *
- * Mouse adds a soft brightness bulge near the cursor — the surface
- * subtly brightens where you hover, like a hand near polished paint.
+ * On mouse hover: a beautiful soft light blooms around the cursor
+ * — like a flashlight illuminating polished car paint. The glow
+ * follows the cursor smoothly and fades out when the cursor leaves.
+ *
+ * That's it. Nothing else moves.
  */
 
 interface MouseState {
   x: number;
   y: number;
-  active: number; // 0..1
+  active: number; // 0..1 — how strongly the glow is showing
 }
 
 export default function AegeanShader() {
@@ -62,7 +54,8 @@ export default function AegeanShader() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
-    // --- Background: deep almost-black navy (showroom shadow) ---
+    // --- Background: deep almost-black navy (Mercedes showroom) ---
+    // Completely static. No animation, no lines.
     const drawBackground = () => {
       // Base vertical gradient — almost black with the faintest hint of blue
       const g = ctx.createLinearGradient(0, 0, 0, height);
@@ -74,18 +67,16 @@ export default function AegeanShader() {
 
       // Faint cool ceiling glow from top-center (showroom light)
       const cx = width * 0.5;
-      const cy = height * 0.0;
+      const cy = 0;
       const r = Math.max(width, height) * 0.55;
       const g2 = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
       g2.addColorStop(0, "rgba(80, 140, 220, 0.16)");
       g2.addColorStop(1, "rgba(80, 140, 220, 0)");
       ctx.fillStyle = g2;
       ctx.fillRect(0, 0, width, height);
-    };
 
-    // --- Specular highlight along the TOP edge of the panel ---
-    // Like showroom light catching the top of a polished car.
-    const drawTopHighlight = () => {
+      // Subtle specular highlight along the TOP edge of the panel
+      // (showroom light catching the top of a polished car)
       const h = height * 0.18;
       const hl = ctx.createLinearGradient(0, 0, 0, h);
       hl.addColorStop(0, "rgba(255, 255, 255, 0.18)");
@@ -102,73 +93,99 @@ export default function AegeanShader() {
       ctx.fillRect(0, 0, width, 6);
     };
 
-    // --- Subtle horizon reflection line (polished-floor feel) ---
-    const drawHorizon = (t: number) => {
-      const y = height * 0.32 + Math.sin(t * 0.0003) * 4;
-      const grad = ctx.createLinearGradient(0, y - 1, 0, y + 1);
-      grad.addColorStop(0, "rgba(180, 220, 255, 0)");
-      grad.addColorStop(0.5, "rgba(180, 220, 255, 0.12)");
-      grad.addColorStop(1, "rgba(180, 220, 255, 0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, y - 1, width, 2);
-    };
-
-    // --- Slow light streak sweeping left-to-right across the panel ---
-    // The classic "spotlight passing over lacquered metal" effect.
-    const drawLightStreak = (t: number) => {
-      const cycle = 11000; // 11s per full sweep
-      const phase = (t % cycle) / cycle; // 0..1
-      const streakX = -width * 0.2 + phase * width * 1.4;
-
-      // Wide soft streak
-      const wide = ctx.createLinearGradient(
-        streakX - 140, 0,
-        streakX + 140, 0
-      );
-      wide.addColorStop(0, "rgba(180, 220, 255, 0)");
-      wide.addColorStop(0.5, "rgba(180, 220, 255, 0.07)");
-      wide.addColorStop(1, "rgba(180, 220, 255, 0)");
-      ctx.fillStyle = wide;
-      ctx.fillRect(streakX - 140, 0, 280, height);
-
-      // Bright thin center line of the streak
-      const center = ctx.createLinearGradient(
-        streakX - 24, 0,
-        streakX + 24, 0
-      );
-      center.addColorStop(0, "rgba(255, 255, 255, 0)");
-      center.addColorStop(0.5, "rgba(255, 255, 255, 0.22)");
-      center.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = center;
-      ctx.fillRect(streakX - 24, 0, 48, height);
-    };
-
-    // --- Mouse brightness bulge (subtle "hand near polished paint") ---
-    const drawMouseGlow = () => {
+    // --- Cursor glow: flashlight illuminating polished paint ---
+    // Only drawn when mouse.active > threshold. Soft, layered radial
+    // gradients create a beautiful bloom around the cursor.
+    const drawCursorGlow = () => {
       if (mouse.active < 0.02) return;
-      const r = 280;
-      const g = ctx.createRadialGradient(
+      const a = mouse.active;
+
+      // Outer wide soft glow (cool blue tint — the surface brightens)
+      const rOuter = 360;
+      const outer = ctx.createRadialGradient(
         mouse.x, mouse.y, 0,
-        mouse.x, mouse.y, r
+        mouse.x, mouse.y, rOuter
       );
-      g.addColorStop(0, `rgba(180, 220, 255, ${0.10 * mouse.active})`);
-      g.addColorStop(1, "rgba(180, 220, 255, 0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(mouse.x - r, mouse.y - r, r * 2, r * 2);
+      outer.addColorStop(0, `rgba(150, 200, 255, ${0.22 * a})`);
+      outer.addColorStop(0.5, `rgba(120, 180, 240, ${0.08 * a})`);
+      outer.addColorStop(1, "rgba(120, 180, 240, 0)");
+      ctx.fillStyle = outer;
+      ctx.fillRect(
+        mouse.x - rOuter, mouse.y - rOuter,
+        rOuter * 2, rOuter * 2
+      );
+
+      // Middle bright glow (warmer white — the flashlight core)
+      const rMid = 180;
+      const mid = ctx.createRadialGradient(
+        mouse.x, mouse.y, 0,
+        mouse.x, mouse.y, rMid
+      );
+      mid.addColorStop(0, `rgba(255, 255, 255, ${0.35 * a})`);
+      mid.addColorStop(0.4, `rgba(220, 240, 255, ${0.18 * a})`);
+      mid.addColorStop(1, "rgba(220, 240, 255, 0)");
+      ctx.fillStyle = mid;
+      ctx.fillRect(
+        mouse.x - rMid, mouse.y - rMid,
+        rMid * 2, rMid * 2
+      );
+
+      // Inner hot spot — brightest at the very center
+      const rInner = 70;
+      const inner = ctx.createRadialGradient(
+        mouse.x, mouse.y, 0,
+        mouse.x, mouse.y, rInner
+      );
+      inner.addColorStop(0, `rgba(255, 255, 255, ${0.55 * a})`);
+      inner.addColorStop(0.6, `rgba(255, 255, 255, ${0.15 * a})`);
+      inner.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = inner;
+      ctx.fillRect(
+        mouse.x - rInner, mouse.y - rInner,
+        rInner * 2, rInner * 2
+      );
+
+      // Specular streak — a thin bright horizontal line through the
+      // cursor position, like a flashlight reflecting off glossy paint.
+      // This is the magic detail that makes it feel "premium glossy"
+      // rather than just a glow.
+      const streakW = 240;
+      const streakH = 8;
+      const streak = ctx.createLinearGradient(
+        mouse.x - streakW, 0,
+        mouse.x + streakW, 0
+      );
+      streak.addColorStop(0, "rgba(255, 255, 255, 0)");
+      streak.addColorStop(0.5, `rgba(255, 255, 255, ${0.55 * a})`);
+      streak.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = streak;
+      ctx.fillRect(mouse.x - streakW, mouse.y - streakH / 2, streakW * 2, streakH);
+
+      // Even thinner brighter core line on top of the streak
+      const core = ctx.createLinearGradient(
+        mouse.x - 100, 0,
+        mouse.x + 100, 0
+      );
+      core.addColorStop(0, "rgba(255, 255, 255, 0)");
+      core.addColorStop(0.5, `rgba(255, 255, 255, ${0.85 * a})`);
+      core.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = core;
+      ctx.fillRect(mouse.x - 100, mouse.y - 1, 200, 2);
     };
 
+    // Animation loop — but the only thing that changes per frame is
+    // the cursor glow (when active > threshold). The background is
+    // completely static.
     let lastTs = performance.now();
     const step = (ts: number) => {
       const dt = Math.min(48, ts - lastTs);
       lastTs = ts;
-      mouse.active *= 0.97;
+      // Decay mouse influence smoothly when the cursor stops or leaves
+      mouse.active *= 0.94;
 
       ctx.clearRect(0, 0, width, height);
       drawBackground();
-      drawTopHighlight();
-      drawHorizon(ts);
-      drawLightStreak(ts);
-      drawMouseGlow();
+      drawCursorGlow();
 
       rafRef.current = requestAnimationFrame(step);
     };
@@ -176,10 +193,7 @@ export default function AegeanShader() {
     const renderStatic = () => {
       ctx.clearRect(0, 0, width, height);
       drawBackground();
-      drawTopHighlight();
-      drawHorizon(0);
-      drawLightStreak(0);
-      drawMouseGlow();
+      drawCursorGlow();
     };
 
     const onMouseMove = (e: MouseEvent) => {
@@ -189,7 +203,7 @@ export default function AegeanShader() {
       if (x < -100 || y < -100 || x > width + 100 || y > height + 100) return;
       mouse.x = x;
       mouse.y = y;
-      mouse.active = Math.min(1, mouse.active + 0.15);
+      mouse.active = Math.min(1, mouse.active + 0.2);
     };
 
     resize();
