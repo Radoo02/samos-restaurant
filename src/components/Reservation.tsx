@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { MapPin, Phone, CalendarDays, Check, Facebook, Instagram, Users, Clock, AlertCircle, Loader2 } from "lucide-react";
 import { useLang } from "@/i18n/LanguageContext";
+import AegeanShader from "@/components/effects/AegeanShader";
 
 // --- Constants for the reservation logic ---
 
@@ -161,9 +162,12 @@ export default function Reservation() {
   return (
     <section
       id="rezervari"
-      className="bg-deepsea px-4 py-16 text-white sm:px-6 md:px-10 lg:py-20"
+      className="relative overflow-hidden bg-deepsea px-4 py-16 text-white sm:px-6 md:px-10 lg:py-20"
     >
-      <div className="mx-auto grid max-w-6xl gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:items-start">
+      {/* Animated Mediterranean-night shader (sparkles + waves + gradient mesh) */}
+      <AegeanShader />
+
+      <div className="relative z-10 mx-auto grid max-w-6xl gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:items-start">
         {/* Left: copy */}
         <div>
           <p className="mb-3 text-sm font-semibold uppercase text-lemon">

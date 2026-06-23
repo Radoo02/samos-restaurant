@@ -3,6 +3,7 @@
 import { Sparkles, CalendarDays, Utensils, ChefHat } from "lucide-react";
 import { useLang } from "@/i18n/LanguageContext";
 import Navbar from "@/components/Navbar";
+import ParallaxHero from "@/components/effects/ParallaxHero";
 
 const HERO_IMAGE =
   "https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=1800&q=85";
@@ -12,18 +13,18 @@ export default function Hero() {
 
   return (
     <section className="relative min-h-[88svh] overflow-hidden">
-      {/* Background image */}
-      <div className="absolute inset-0 h-full w-full">
+      {/* Background image with mouse parallax 3D */}
+      <ParallaxHero max={16}>
         <img
           src={HERO_IMAGE}
           alt=""
           className="block h-full w-full object-cover"
         />
-      </div>
+      </ParallaxHero>
 
       {/* Gradient overlays (matching the source design) */}
-      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(248,251,247,0.62),rgba(248,251,247,0.22)_42%,rgba(7,59,92,0.74))]" />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_25%,rgba(244,201,93,0.28),transparent_28%),linear-gradient(90deg,rgba(248,251,247,0.76),rgba(248,251,247,0.1)_58%)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(248,251,247,0.62),rgba(248,251,247,0.22)_42%,rgba(7,59,92,0.74))]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_25%,rgba(244,201,93,0.28),transparent_28%),linear-gradient(90deg,rgba(248,251,247,0.76),rgba(248,251,247,0.1)_58%)]" />
 
       <Navbar />
 

@@ -5,6 +5,7 @@ import { ChevronRight, Info, X, Flame } from "lucide-react";
 import { useLang } from "@/i18n/LanguageContext";
 import { menuCategories, allergenLegend, AllergenCode } from "@/i18n/menuData";
 import { Lang } from "@/i18n/translations";
+import Tilt3D from "@/components/effects/Tilt3D";
 
 const FEATURED_DISHES = [
   {
@@ -76,31 +77,36 @@ export default function Menu() {
             {featured.map(({ key, data }) => {
               const img = FEATURED_DISHES.find((f) => f.key === key)?.img ?? "";
               return (
-                <article
+                <Tilt3D
                   key={key}
-                  className="group overflow-hidden rounded-lg border border-aegean/10 bg-white shadow-sm transition-transform duration-300 hover:-translate-y-1"
+                  max={8}
+                  scale={1.03}
+                  className="group overflow-hidden rounded-lg border border-aegean/10 bg-white shadow-sm"
                 >
-                  <div className="aspect-[4/3] overflow-hidden bg-aegean/10">
-                    <img
-                      src={img}
-                      alt={data.name}
-                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    />
-                  </div>
-                  <div className="p-5">
-                    <div className="mb-3 flex items-start justify-between gap-4">
-                      <h3 className="text-xl font-semibold text-deepsea">
-                        {data.name}
-                      </h3>
-                      <span className="shrink-0 text-sm font-semibold text-clay">
-                        {data.price}
-                      </span>
+                  <article>
+                    <div className="aspect-[4/3] overflow-hidden bg-aegean/10">
+                      <img
+                        src={img}
+                        alt={data.name}
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                        style={{ transform: "translateZ(40px)" }}
+                      />
                     </div>
-                    <p className="text-sm leading-relaxed text-deepsea/68">
-                      {data.desc}
-                    </p>
-                  </div>
-                </article>
+                    <div className="p-5" style={{ transform: "translateZ(20px)" }}>
+                      <div className="mb-3 flex items-start justify-between gap-4">
+                        <h3 className="text-xl font-semibold text-deepsea">
+                          {data.name}
+                        </h3>
+                        <span className="shrink-0 text-sm font-semibold text-clay">
+                          {data.price}
+                        </span>
+                      </div>
+                      <p className="text-sm leading-relaxed text-deepsea/68">
+                        {data.desc}
+                      </p>
+                    </div>
+                  </article>
+                </Tilt3D>
               );
             })}
           </div>

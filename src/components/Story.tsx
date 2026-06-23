@@ -2,6 +2,7 @@
 
 import { Star, Fish, Wine, Waves } from "lucide-react";
 import { useLang } from "@/i18n/LanguageContext";
+import Tilt3D from "@/components/effects/Tilt3D";
 
 const STORY_IMG =
   "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80";
@@ -21,18 +22,26 @@ export default function Story() {
       className="bg-white px-4 py-16 sm:px-6 md:px-10 lg:py-20"
     >
       <div className="mx-auto grid max-w-6xl gap-10 lg:grid-cols-[0.95fr_1.05fr] lg:items-center">
-        {/* Left: image with badge */}
-        <div className="relative overflow-hidden rounded-lg">
+        {/* Left: image with badge — wrapped in Tilt3D for interactive 3D tilt */}
+        <Tilt3D
+          max={7}
+          scale={1.02}
+          className="relative overflow-hidden rounded-lg shadow-soft"
+        >
           <img
             src={STORY_IMG}
             alt="Warm restaurant interior"
             className="aspect-[5/4] h-full w-full object-cover"
+            style={{ transform: "translateZ(30px)" }}
           />
-          <div className="absolute left-4 top-4 inline-flex items-center gap-2 rounded-full bg-white/82 px-4 py-2 text-sm font-semibold text-deepsea backdrop-blur-md">
+          <div
+            className="absolute left-4 top-4 inline-flex items-center gap-2 rounded-full bg-white/82 px-4 py-2 text-sm font-semibold text-deepsea backdrop-blur-md"
+            style={{ transform: "translateZ(60px)" }}
+          >
             <Star className="h-4 w-4 fill-lemon text-lemon" />
             {t.storyImageBadge}
           </div>
-        </div>
+        </Tilt3D>
 
         {/* Right: story + stat cards */}
         <div>
