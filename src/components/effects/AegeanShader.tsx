@@ -3,46 +3,37 @@
 import { useEffect, useRef } from "react";
 
 /**
- * AegeanShader — interactive water surface for the deepsea (Reservation)
- * section.
+ * AegeanShader — flowing fabric / water-surface effect for the deepsea
+ * (Reservation) panel.
  *
- * Effect: the dark blue panel behaves like the surface of the Aegean
- * at night. When the cursor moves across it, concentric ripple waves
- * expand outward from each mouse position (think of dragging your
- * finger across still water). Ambient wave bands always run slowly
- * in the background so the surface is never fully still.
+ * The panel behaves like a piece of silk suspended in the wind, or like
+ * the surface of the sea seen from above: a continuous displacement
+ * field where multiple overlapping sine waves drift across the surface,
+ * and the cursor gently nudges the wave amplitude as it moves (like a
+ * hand brushing over fabric).
  *
- * Implementation notes:
- *   - Rendered on a <canvas> via requestAnimationFrame, GPU-friendly.
- *   - Each ripple has: origin (x,y), age, maxRadius, stroke alpha that
- *     fades as the ripple expands.
- *   - Up to 40 ripples alive at once — older ones are pruned.
- *   - A new ripple is spawned every time the cursor moves more than
- *     ~14px, so slow drags leave a smooth trail of waves.
- *   - Respects prefers-reduced-motion: renders one static ambient
- *     frame and skips the animation loop.
+ * NO concentric ripple rings. NO discrete circles. Just continuous,
+ * soft, undulating motion.
+ *
+ * Implementation: each frame we draw a grid of vertical "ribbons"
+ * (thin columns), and for each ribbon we offset its top/bottom Y by a
+ * sum of sines whose phases advance over time. The mouse position
+ * contributes a small Gaussian bump to the amplitude so the surface
+ * lifts softly where the cursor is, then settles back when it leaves.
+ *
+ * Rendered on a <canvas> via requestAnimationFrame. Respects
+ * prefers-reduced-motion (renders a single static frame).
  */
 
-interface Ripple {
+interface MouseState {
   x: number;
   y: number;
-  age: number; // ms since birth
-  maxRadius: number;
-  hue: "lemon" | "aegean";
-}
-
-interface Band {
-  y: number;
-  amp: number;
-  len: number;
-  speed: number;
-  phase: number;
-  alpha: number;
+  active: number; // 0..1 — how strongly the mouse is influencing the field
 }
 
 const LEMON = "244, 201, 93"; // #f4c95d
 const AEGEAN = "20, 92, 158"; // #145c9e
-const FOAM = "220, 240, 255"; // soft foam highlight
+const FOAM = "220, 240, 255";
 
 export default function AegeanShader() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -62,30 +53,17 @@ export default function AegeanShader() {
     let height = 0;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const ripples: Ripple[] = [];
-    const bands: Band[] = [];
+    const mouse: MouseState = { x: 0, y: 0, active: 0 };
 
-    // Last mouse position — we only spawn a new ripple if the cursor
-    // moved more than this many px from the previous spawn point,
-    // otherwise we'd flood the surface with thousands of ripples.
-    let lastSpawnX = -9999;
-    let lastSpawnY = -9999;
-    const SPAWN_THRESHOLD = 14;
-
-    const seedBands = () => {
-      bands.length = 0;
-      const count = 6;
-      for (let i = 0; i < count; i++) {
-        bands.push({
-          y: (height / (count + 1)) * (i + 1),
-          amp: 6 + Math.random() * 8,
-          len: 180 + Math.random() * 220,
-          speed: 0.04 + Math.random() * 0.05,
-          phase: Math.random() * Math.PI * 2,
-          alpha: 0.045 + Math.random() * 0.05,
-        });
-      }
-    };
+    // Wave layers — each contributes to the displacement field.
+    // Different directions + speeds + wavelengths give the surface
+    // a natural, non-repeating feel (like real wind on water).
+    const waves = [
+      { dir: 0.3, speed: 0.0008, len: 380, amp: 14 },
+      { dir: 1.2, speed: 0.0011, len: 260, amp: 9 },
+      { dir: -0.6, speed: 0.0006, len: 520, amp: 18 },
+      { dir: 2.1, speed: 0.0014, len: 180, amp: 6 },
+    ];
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -95,10 +73,33 @@ export default function AegeanShader() {
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      seedBands();
     };
 
-    // --- Background: subtle gradient mesh that breathes slowly ---
+    // Sample the displacement field at (x, y, t)
+    // Returns vertical offset in pixels.
+    const sampleField = (x: number, y: number, t: number) => {
+      let dy = 0;
+      for (const w of waves) {
+        // Project (x,y) onto the wave direction to get a 1D coordinate
+        const proj = x * Math.cos(w.dir) + y * Math.sin(w.dir);
+        dy += Math.sin((proj / w.len) * Math.PI * 2 + t * w.speed * 1000) * w.amp;
+      }
+
+      // Mouse contribution: a soft Gaussian bump that lifts the surface
+      // near the cursor. Decays smoothly with distance.
+      if (mouse.active > 0.01) {
+        const dx = x - mouse.x;
+        const dyy = y - mouse.y;
+        const dist2 = dx * dx + dyy * dyy;
+        // sigma=180 — wide enough to feel like fabric, not a stamp
+        const bump = Math.exp(-dist2 / (2 * 180 * 180)) * 22 * mouse.active;
+        dy += bump;
+      }
+
+      return dy;
+    };
+
+    // Background gradient mesh that breathes slowly
     let meshPhase = 0;
     const drawMesh = () => {
       const r1x = width * (0.3 + 0.08 * Math.sin(meshPhase * 0.5));
@@ -125,76 +126,52 @@ export default function AegeanShader() {
       ctx.fillRect(0, 0, width, height);
     };
 
-    // --- Ambient horizontal wave bands (slow constant motion) ---
-    const drawBands = (dt: number) => {
-      ctx.lineWidth = 1.2;
-      for (const b of bands) {
-        b.phase += b.speed * dt * 0.06;
-        ctx.beginPath();
-        ctx.moveTo(0, b.y);
-        for (let x = 0; x <= width; x += 6) {
-          const y = b.y + Math.sin((x + b.phase * b.len) / b.len) * b.amp;
-          ctx.lineTo(x, y);
+    // The main draw: render the flowing surface as stacked horizontal
+    // contour lines. Each line is offset vertically by sampleField(),
+    // producing a continuous undulating pattern that looks like wind
+    // on fabric or water surface seen from above.
+    const drawSurface = (t: number) => {
+      const lineCount = 26;
+      const step = height / lineCount;
+
+      for (let i = 0; i < lineCount; i++) {
+        const baseY = i * step + step / 2;
+
+        // Two slightly offset strokes per line — foam + lemon tint —
+        // for a richer "fabric sheen" feel.
+        for (let pass = 0; pass < 2; pass++) {
+          ctx.beginPath();
+          const xOffset = pass === 0 ? 0 : 4;
+          const color = pass === 0 ? FOAM : LEMON;
+          const alpha = pass === 0 ? 0.07 : 0.05;
+
+          for (let x = -20; x <= width + 20; x += 8) {
+            const dy = sampleField(x, baseY, t);
+            const y = baseY + dy;
+            if (x === -20) ctx.moveTo(x + xOffset, y);
+            else ctx.lineTo(x + xOffset, y);
+          }
+          ctx.strokeStyle = `rgba(${color}, ${alpha})`;
+          ctx.lineWidth = pass === 0 ? 1.3 : 0.7;
+          ctx.stroke();
         }
-        // Soft double stroke for a "wave on water" look
-        ctx.strokeStyle = `rgba(${FOAM}, ${b.alpha})`;
-        ctx.stroke();
-        ctx.strokeStyle = `rgba(${LEMON}, ${b.alpha * 0.5})`;
-        ctx.lineWidth = 0.6;
-        ctx.stroke();
-        ctx.lineWidth = 1.2;
-      }
-    };
-
-    // --- Ripples: concentric expanding circles from mouse trail ---
-    const drawRipples = (dt: number) => {
-      for (let i = ripples.length - 1; i >= 0; i--) {
-        const r = ripples[i];
-        r.age += dt;
-
-        // Expanding radius — slows down as it grows (like real water)
-        const t = r.age / 1400; // 1.4s lifetime
-        if (t >= 1) {
-          ripples.splice(i, 1);
-          continue;
-        }
-        const radius = r.maxRadius * (1 - Math.pow(1 - t, 3)); // easeOutCubic
-        const alpha = (1 - t) * 0.45;
-
-        const color = r.hue === "lemon" ? LEMON : FOAM;
-
-        // Three nested rings for a richer "wave front" feel
-        ctx.beginPath();
-        ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${color}, ${alpha})`;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(r.x, r.y, radius * 0.7, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${color}, ${alpha * 0.55})`;
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(r.x, r.y, radius * 0.42, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${color}, ${alpha * 0.3})`;
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
       }
     };
 
     let lastTs = performance.now();
     const step = (ts: number) => {
-      const dt = Math.min(48, ts - lastTs); // clamp to avoid huge jumps
+      const dt = Math.min(48, ts - lastTs);
       lastTs = ts;
 
+      // Decay mouse influence slowly so the surface settles back
+      // when the cursor stops or leaves the panel.
+      mouse.active *= 0.985;
+
       ctx.clearRect(0, 0, width, height);
-      meshPhase += 0.004;
+      meshPhase += 0.0035;
 
       drawMesh();
-      drawBands(dt);
-      drawRipples(dt);
+      drawSurface(ts);
 
       rafRef.current = requestAnimationFrame(step);
     };
@@ -202,85 +179,29 @@ export default function AegeanShader() {
     const renderStatic = () => {
       ctx.clearRect(0, 0, width, height);
       drawMesh();
-      drawBands(0);
-      // A few preset ripples frozen mid-expansion, so even reduced-motion
-      // users get a sense of "this is water"
-      const presets: Ripple[] = [
-        { x: width * 0.25, y: height * 0.35, age: 400, maxRadius: 110, hue: "lemon" },
-        { x: width * 0.7, y: height * 0.6, age: 700, maxRadius: 90, hue: "foam" },
-      ];
-      // Replace drawRipples loop inline:
-      for (const r of presets) {
-        const t = r.age / 1400;
-        const radius = r.maxRadius * (1 - Math.pow(1 - t, 3));
-        const alpha = (1 - t) * 0.35;
-        const color = r.hue === "lemon" ? LEMON : FOAM;
-        ctx.beginPath();
-        ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${color}, ${alpha})`;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      }
+      drawSurface(0);
     };
 
-    // --- Mouse tracking: spawn ripples on cursor movement ---
     const onMouseMove = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
-      if (x < 0 || y < 0 || x > width || y > height) return;
-
-      const dx = x - lastSpawnX;
-      const dy = y - lastSpawnY;
-      if (Math.hypot(dx, dy) < SPAWN_THRESHOLD) return;
-
-      lastSpawnX = x;
-      lastSpawnY = y;
-
-      // Alternate ripple hues for visual variety as the cursor moves
-      ripples.push({
-        x,
-        y,
-        age: 0,
-        maxRadius: 90 + Math.random() * 50,
-        hue: Math.random() > 0.5 ? "lemon" : "foam",
-      });
-
-      // Cap ripple count — prune oldest
-      if (ripples.length > 40) ripples.splice(0, ripples.length - 40);
+      if (x < -100 || y < -100 || x > width + 100 || y > height + 100) return;
+      mouse.x = x;
+      mouse.y = y;
+      // Ramps up gently — moving the cursor quickly gives full influence,
+      // stationary cursor lets it fade out.
+      mouse.active = Math.min(1, mouse.active + 0.15);
     };
 
-    // Spawn a ripple on click too — feels like dropping a stone
-    const onClick = (e: MouseEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      if (x < 0 || y < 0 || x > width || y > height) return;
-      ripples.push({
-        x,
-        y,
-        age: 0,
-        maxRadius: 160,
-        hue: "lemon",
-      });
-      // Add a smaller inner foam ripple for richness
-      ripples.push({
-        x,
-        y,
-        age: 80,
-        maxRadius: 90,
-        hue: "foam",
-      });
-      if (ripples.length > 40) ripples.splice(0, ripples.length - 40);
+    const onMouseLeave = () => {
+      // Let the influence decay naturally (handled in step loop)
     };
 
     resize();
     window.addEventListener("resize", resize);
-
-    // Listen on window so we catch movement across the whole section,
-    // not just on the canvas itself (canvas is pointer-events:none).
     window.addEventListener("mousemove", onMouseMove, { passive: true });
-    window.addEventListener("click", onClick, { passive: true });
+    window.addEventListener("mouseout", onMouseLeave, { passive: true });
 
     if (prefersReduced) {
       renderStatic();
@@ -291,7 +212,7 @@ export default function AegeanShader() {
     return () => {
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("click", onClick);
+      window.removeEventListener("mouseout", onMouseLeave);
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
