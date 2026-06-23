@@ -3,37 +3,49 @@
 import { useEffect, useRef } from "react";
 
 /**
- * AegeanShader — flowing fabric / water-surface effect for the deepsea
- * (Reservation) panel.
+ * AegeanShader — fluid-plasma effect for the deepsea (Reservation) panel.
  *
- * The panel behaves like a piece of silk suspended in the wind, or like
- * the surface of the sea seen from above: a continuous displacement
- * field where multiple overlapping sine waves drift across the surface,
- * and the cursor gently nudges the wave amplitude as it moves (like a
- * hand brushing over fabric).
+ * Recreates the "Grow AI" hero look: an organic, glossy blue fluid shape
+ * that flows and morphs continuously across the dark panel, like liquid
+ * metal or plasma. Mouse position gently attracts the fluid.
  *
- * NO concentric ripple rings. NO discrete circles. Just continuous,
- * soft, undulating motion.
+ * Implementation:
+ *   - Several "blob" sources, each with a center that drifts on a slow
+ *     Lissajous path and a radius that pulses.
+ *   - For every pixel on a downsampled grid, sum the influences of all
+ *     blobs; threshold into an alpha mask. This is the classic metaball
+ *     technique — produces smooth, organic, merging shapes.
+ *   - Fill the mask with a vertical gradient (deep navy at bottom ->
+ *     bright cyan at top) and overlay a thin white highlight along the
+ *     top edge of the shape for the glossy sheen.
  *
- * Implementation: each frame we draw a grid of vertical "ribbons"
- * (thin columns), and for each ribbon we offset its top/bottom Y by a
- * sum of sines whose phases advance over time. The mouse position
- * contributes a small Gaussian bump to the amplitude so the surface
- * lifts softly where the cursor is, then settles back when it leaves.
- *
- * Rendered on a <canvas> via requestAnimationFrame. Respects
- * prefers-reduced-motion (renders a single static frame).
+ * Respects prefers-reduced-motion (renders a single static frame).
  */
+
+interface Blob {
+  cx: number;
+  cy: number;
+  r: number;
+  baseR: number;
+  // Lissajous drift params
+  ax: number;
+  ay: number;
+  fx: number;
+  fy: number;
+  phaseX: number;
+  phaseY: number;
+  speed: number;
+  // Radius pulse
+  pulseAmp: number;
+  pulseSpeed: number;
+  pulsePhase: number;
+}
 
 interface MouseState {
   x: number;
   y: number;
-  active: number; // 0..1 — how strongly the mouse is influencing the field
+  active: number; // 0..1
 }
-
-const LEMON = "244, 201, 93"; // #f4c95d
-const AEGEAN = "20, 92, 158"; // #145c9e
-const FOAM = "220, 240, 255";
 
 export default function AegeanShader() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -55,15 +67,78 @@ export default function AegeanShader() {
 
     const mouse: MouseState = { x: 0, y: 0, active: 0 };
 
-    // Wave layers — each contributes to the displacement field.
-    // Different directions + speeds + wavelengths give the surface
-    // a natural, non-repeating feel (like real wind on water).
-    const waves = [
-      { dir: 0.3, speed: 0.0008, len: 380, amp: 14 },
-      { dir: 1.2, speed: 0.0011, len: 260, amp: 9 },
-      { dir: -0.6, speed: 0.0006, len: 520, amp: 18 },
-      { dir: 2.1, speed: 0.0014, len: 180, amp: 6 },
-    ];
+    // 5 drifting metaballs with different drift paths + sizes.
+    // Together they merge into one organic, morphing fluid shape.
+    let blobs: Blob[] = [];
+
+    const seedBlobs = () => {
+      blobs = [
+        {
+          cx: width * 0.3,
+          cy: height * 0.55,
+          r: 0, baseR: Math.min(width, height) * 0.32,
+          ax: width * 0.25, ay: height * 0.18,
+          fx: 0.7, fy: 1.1,
+          phaseX: 0, phaseY: Math.PI / 3,
+          speed: 0.00012,
+          pulseAmp: 0.18, pulseSpeed: 0.0006, pulsePhase: 0,
+        },
+        {
+          cx: width * 0.7,
+          cy: height * 0.5,
+          r: 0, baseR: Math.min(width, height) * 0.28,
+          ax: width * 0.28, ay: height * 0.22,
+          fx: 1.3, fy: 0.9,
+          phaseX: Math.PI / 2, phaseY: Math.PI / 5,
+          speed: 0.00015,
+          pulseAmp: 0.22, pulseSpeed: 0.0008, pulsePhase: Math.PI / 2,
+        },
+        {
+          cx: width * 0.5,
+          cy: height * 0.6,
+          r: 0, baseR: Math.min(width, height) * 0.24,
+          ax: width * 0.3, ay: height * 0.16,
+          fx: 0.9, fy: 1.4,
+          phaseX: Math.PI, phaseY: 0,
+          speed: 0.0001,
+          pulseAmp: 0.15, pulseSpeed: 0.0007, pulsePhase: Math.PI,
+        },
+        {
+          cx: width * 0.2,
+          cy: height * 0.45,
+          r: 0, baseR: Math.min(width, height) * 0.18,
+          ax: width * 0.18, ay: height * 0.14,
+          fx: 1.6, fy: 0.7,
+          phaseX: Math.PI / 4, phaseY: Math.PI / 2,
+          speed: 0.00018,
+          pulseAmp: 0.25, pulseSpeed: 0.001, pulsePhase: Math.PI / 4,
+        },
+        {
+          cx: width * 0.85,
+          cy: height * 0.65,
+          r: 0, baseR: Math.min(width, height) * 0.2,
+          ax: width * 0.2, ay: height * 0.18,
+          fx: 0.8, fy: 1.2,
+          phaseX: Math.PI * 1.2, phaseY: Math.PI / 6,
+          speed: 0.00014,
+          pulseAmp: 0.2, pulseSpeed: 0.0009, pulsePhase: Math.PI * 1.5,
+        },
+      ];
+    };
+
+    // Offscreen canvas for the metaball mask — much cheaper than
+    // sampling per-pixel on the main canvas.
+    const off = document.createElement("canvas");
+    const offCtx = off.getContext("2d");
+    if (!offCtx) return;
+
+    // Resolution of the mask grid. Lower = cheaper but softer edges.
+    // We render at half-res and let the upscaling blur soften edges.
+    const MASK_SCALE = 0.4;
+
+    let maskW = 0;
+    let maskH = 0;
+    let maskImage: ImageData | null = null;
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -73,105 +148,171 @@ export default function AegeanShader() {
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      maskW = Math.max(2, Math.floor(width * MASK_SCALE));
+      maskH = Math.max(2, Math.floor(height * MASK_SCALE));
+      off.width = maskW;
+      off.height = maskH;
+      maskImage = offCtx.createImageData(maskW, maskH);
+
+      seedBlobs();
     };
 
-    // Sample the displacement field at (x, y, t)
-    // Returns vertical offset in pixels.
-    const sampleField = (x: number, y: number, t: number) => {
-      let dy = 0;
-      for (const w of waves) {
-        // Project (x,y) onto the wave direction to get a 1D coordinate
-        const proj = x * Math.cos(w.dir) + y * Math.sin(w.dir);
-        dy += Math.sin((proj / w.len) * Math.PI * 2 + t * w.speed * 1000) * w.amp;
+    // Compute the metaball mask into `maskImage`.
+    // For each pixel: sum (r_i^2 / d_i^2) over all blobs. Where the
+    // sum exceeds 1, we're inside the merged fluid shape.
+    const computeMask = (t: number) => {
+      if (!maskImage) return;
+      const data = maskImage.data;
+
+      // Pre-compute blob positions + radii for this frame
+      const live: { x: number; y: number; r2: number }[] = blobs.map((b) => {
+        const x =
+          width * 0.5 + b.ax * Math.sin(t * b.speed * b.fx * 1000 + b.phaseX);
+        const y =
+          height * 0.5 + b.ay * Math.cos(t * b.speed * b.fy * 1000 + b.phaseY);
+        const pulse = 1 + b.pulseAmp * Math.sin(t * b.pulseSpeed + b.pulsePhase);
+        const r = b.baseR * pulse;
+        return { x, y, r2: r * r };
+      });
+
+      // Mouse adds a soft "attractor" blob where the cursor is —
+      // gently pulls the fluid towards it.
+      if (mouse.active > 0.05) {
+        const mr = Math.min(width, height) * 0.18 * mouse.active;
+        live.push({ x: mouse.x, y: mouse.y, r2: mr * mr });
       }
 
-      // Mouse contribution: a soft Gaussian bump that lifts the surface
-      // near the cursor. Decays smoothly with distance.
-      if (mouse.active > 0.01) {
-        const dx = x - mouse.x;
-        const dyy = y - mouse.y;
-        const dist2 = dx * dx + dyy * dyy;
-        // sigma=180 — wide enough to feel like fabric, not a stamp
-        const bump = Math.exp(-dist2 / (2 * 180 * 180)) * 22 * mouse.active;
-        dy += bump;
-      }
+      const sx = width / maskW;
+      const sy = height / maskH;
+      let p = 0;
+      for (let my = 0; my < maskH; my++) {
+        const y = my * sy;
+        for (let mx = 0; mx < maskW; mx++) {
+          const x = mx * sx;
+          let sum = 0;
+          for (const b of live) {
+            const dx = x - b.x;
+            const dy = y - b.y;
+            const d2 = dx * dx + dy * dy + 0.0001;
+            sum += b.r2 / d2;
+          }
 
-      return dy;
+          // Inside the fluid shape?
+          if (sum > 1) {
+            // Soft edge: fade in over a small range above 1
+            const edge = Math.min(1, (sum - 1) / 0.6);
+            // alpha
+            data[p + 3] = Math.round(255 * edge);
+            // We'll fill RGB in the main pass via gradient source-over.
+            // For now store a flat white — it gets tinted by the gradient
+            // when we draw the mask through a gradient fillStyle.
+            data[p] = 255;
+            data[p + 1] = 255;
+            data[p + 2] = 255;
+          } else {
+            data[p + 3] = 0;
+          }
+          p += 4;
+        }
+      }
+      offCtx.putImageData(maskImage, 0, 0);
     };
 
-    // Background gradient mesh that breathes slowly
+    // Background gradient mesh (subtle, slow)
     let meshPhase = 0;
     const drawMesh = () => {
-      const r1x = width * (0.3 + 0.08 * Math.sin(meshPhase * 0.5));
-      const r1y = height * (0.4 + 0.07 * Math.cos(meshPhase * 0.4));
-      const r2x = width * (0.72 + 0.07 * Math.cos(meshPhase * 0.35));
-      const r2y = height * (0.68 + 0.08 * Math.sin(meshPhase * 0.5));
-
-      const g1 = ctx.createRadialGradient(
-        r1x, r1y, 0,
-        r1x, r1y, Math.max(width, height) * 0.55
-      );
-      g1.addColorStop(0, `rgba(${LEMON}, 0.08)`);
-      g1.addColorStop(1, `rgba(${LEMON}, 0)`);
-      ctx.fillStyle = g1;
+      const g = ctx.createLinearGradient(0, 0, 0, height);
+      g.addColorStop(0, "#0a1f33");
+      g.addColorStop(1, "#06182e");
+      ctx.fillStyle = g;
       ctx.fillRect(0, 0, width, height);
 
+      // Subtle lemon glow in a corner for warmth
+      const r1x = width * (0.85 + 0.05 * Math.sin(meshPhase * 0.4));
+      const r1y = height * (0.15 + 0.05 * Math.cos(meshPhase * 0.5));
       const g2 = ctx.createRadialGradient(
-        r2x, r2y, 0,
-        r2x, r2y, Math.max(width, height) * 0.5
+        r1x, r1y, 0,
+        r1x, r1y, Math.max(width, height) * 0.45
       );
-      g2.addColorStop(0, `rgba(${AEGEAN}, 0.22)`);
-      g2.addColorStop(1, `rgba(${AEGEAN}, 0)`);
+      g2.addColorStop(0, "rgba(244, 201, 93, 0.08)");
+      g2.addColorStop(1, "rgba(244, 201, 93, 0)");
       ctx.fillStyle = g2;
       ctx.fillRect(0, 0, width, height);
     };
 
-    // The main draw: render the flowing surface as stacked horizontal
-    // contour lines. Each line is offset vertically by sampleField(),
-    // producing a continuous undulating pattern that looks like wind
-    // on fabric or water surface seen from above.
-    const drawSurface = (t: number) => {
-      const lineCount = 26;
-      const step = height / lineCount;
+    // Draw the fluid shape with a glossy vertical gradient
+    const drawFluid = () => {
+      if (!maskImage) return;
 
-      for (let i = 0; i < lineCount; i++) {
-        const baseY = i * step + step / 2;
+      // 1. Draw the mask stretched to full canvas size, but tint it
+      //    using a vertical gradient as the fillStyle.
+      //    Trick: draw the mask to the off-canvas (already done in
+      //    computeMask), then use it as a source-over image with
+      //    'source-in' compositing to clip a full gradient fill.
+      ctx.save();
+      // Use an offscreen path: draw the upscaled mask, then fill gradient
+      // with source-in.
+      // To keep things efficient, we use a separate offscreen canvas
+      // where we paint the gradient only inside the mask.
+      // (off-canvas already contains the white mask in 'off'.)
 
-        // Two slightly offset strokes per line — foam + lemon tint —
-        // for a richer "fabric sheen" feel.
-        for (let pass = 0; pass < 2; pass++) {
-          ctx.beginPath();
-          const xOffset = pass === 0 ? 0 : 4;
-          const color = pass === 0 ? FOAM : LEMON;
-          const alpha = pass === 0 ? 0.07 : 0.05;
-
-          for (let x = -20; x <= width + 20; x += 8) {
-            const dy = sampleField(x, baseY, t);
-            const y = baseY + dy;
-            if (x === -20) ctx.moveTo(x + xOffset, y);
-            else ctx.lineTo(x + xOffset, y);
-          }
-          ctx.strokeStyle = `rgba(${color}, ${alpha})`;
-          ctx.lineWidth = pass === 0 ? 1.3 : 0.7;
-          ctx.stroke();
-        }
+      // Step A: paint gradient onto a second offscreen canvas using
+      // the mask as clip.
+      // We'll reuse `off` by drawing gradient onto a temp canvas and
+      // using destination-in with the mask.
+      const tmp = document.createElement("canvas");
+      tmp.width = width;
+      tmp.height = height;
+      const tctx = tmp.getContext("2d");
+      if (!tctx) {
+        ctx.restore();
+        return;
       }
+
+      // Glossy vertical gradient: deep navy bottom -> bright cyan top
+      const grad = tctx.createLinearGradient(0, 0, 0, height);
+      grad.addColorStop(0, "#5fd5ff"); // bright cyan top edge
+      grad.addColorStop(0.25, "#1ba6e8");
+      grad.addColorStop(0.55, "#0a6ec1");
+      grad.addColorStop(1, "#042b4f"); // deep navy bottom
+      tctx.fillStyle = grad;
+      tctx.fillRect(0, 0, width, height);
+
+      // Use the mask as a clipping alpha
+      tctx.globalCompositeOperation = "destination-in";
+      tctx.drawImage(off, 0, 0, maskW, maskH, 0, 0, width, height);
+
+      // Add a glossy white highlight on the top edge of the shape:
+      // draw a soft horizontal white band, also clipped to the mask.
+      tctx.globalCompositeOperation = "source-atop";
+      const hl = tctx.createLinearGradient(0, 0, 0, height * 0.5);
+      hl.addColorStop(0, "rgba(255, 255, 255, 0.45)");
+      hl.addColorStop(0.4, "rgba(255, 255, 255, 0.12)");
+      hl.addColorStop(1, "rgba(255, 255, 255, 0)");
+      tctx.fillStyle = hl;
+      tctx.fillRect(0, 0, width, height * 0.5);
+
+      // Composite the fluid onto the main canvas with some transparency
+      // so the deep background shows through and the panel remains dark.
+      ctx.globalAlpha = 0.85;
+      ctx.drawImage(tmp, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.restore();
     };
 
     let lastTs = performance.now();
     const step = (ts: number) => {
       const dt = Math.min(48, ts - lastTs);
       lastTs = ts;
-
-      // Decay mouse influence slowly so the surface settles back
-      // when the cursor stops or leaves the panel.
-      mouse.active *= 0.985;
+      mouse.active *= 0.97;
 
       ctx.clearRect(0, 0, width, height);
-      meshPhase += 0.0035;
+      meshPhase += 0.003;
 
       drawMesh();
-      drawSurface(ts);
+      computeMask(ts);
+      drawFluid();
 
       rafRef.current = requestAnimationFrame(step);
     };
@@ -179,7 +320,8 @@ export default function AegeanShader() {
     const renderStatic = () => {
       ctx.clearRect(0, 0, width, height);
       drawMesh();
-      drawSurface(0);
+      computeMask(0);
+      drawFluid();
     };
 
     const onMouseMove = (e: MouseEvent) => {
@@ -189,19 +331,12 @@ export default function AegeanShader() {
       if (x < -100 || y < -100 || x > width + 100 || y > height + 100) return;
       mouse.x = x;
       mouse.y = y;
-      // Ramps up gently — moving the cursor quickly gives full influence,
-      // stationary cursor lets it fade out.
-      mouse.active = Math.min(1, mouse.active + 0.15);
-    };
-
-    const onMouseLeave = () => {
-      // Let the influence decay naturally (handled in step loop)
+      mouse.active = Math.min(1, mouse.active + 0.2);
     };
 
     resize();
     window.addEventListener("resize", resize);
     window.addEventListener("mousemove", onMouseMove, { passive: true });
-    window.addEventListener("mouseout", onMouseLeave, { passive: true });
 
     if (prefersReduced) {
       renderStatic();
@@ -212,7 +347,6 @@ export default function AegeanShader() {
     return () => {
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseout", onMouseLeave);
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
