@@ -3,38 +3,40 @@
 import { useEffect, useRef } from "react";
 
 /**
- * AegeanShader — magnetic glossy shape for the deepsea (Reservation) panel.
+ * AegeanShader — "Motion Trails" effect inspired by Spline.
  *
- * Behaviour the user asked for:
- *   1. STATIC at rest — when the cursor is elsewhere, the shape sits
- *      quietly in its resting position. No drifting, no morphing, no
- *      ambient animation. Just a calm glossy blue shape.
- *   2. MAGNETIC on hover — when the cursor enters the panel, the shape
- *      smoothly rises UP towards the cursor (vertical magnetic pull).
- *      The horizontal position does NOT follow the cursor (it stays
- *      centered), only the vertical position lifts.
- *   3. GLOSSY — vertical gradient (deep navy -> mid blue -> bright cyan
- *      top edge) with a white highlight along the top for the metallic
- *      sheen.
- *   4. SMOOTH — easeOutCubic + lerp so the rise and fall feel premium,
- *      never abrupt.
+ * Multiple curved flowing spline lines undulate organically across the
+ * dark panel, leaving a glowing trail behind them. Cyan-to-blue gradient
+ * strokes with additive blending create the soft glow typical of motion
+ * trail / flowing energy effects.
  *
- * Implementation:
- *   - A single SVG-like fluid shape rendered on a <canvas> using a
- *     radial-gradient mask (cheaper than metaballs since the shape
- *     doesn't morph).
- *   - The shape's vertical offset lerps towards a target that depends
- *     on the cursor's Y position relative to the panel center.
- *   - When the cursor leaves, target = 0 and the shape settles back.
+ * Mouse subtly influences the wave amplitude (gentle bulge), but the
+ * motion is primarily ambient and continuous — the surface is never
+ * static.
+ *
+ * Respects prefers-reduced-motion (renders a single static frame).
  */
 
-interface MouseState {
-  x: number; // cursor X relative to canvas
-  y: number; // cursor Y relative to canvas
-  inside: boolean; // is the cursor currently over the panel?
+interface SplineLine {
+  baseY: number; // baseline Y position (fraction of height)
+  amp: number; // wave amplitude
+  len: number; // wavelength
+  speed: number; // phase advance speed
+  phase: number; // current phase
+  thickness: number;
+  hueShift: number; // 0..1, where 0 = cyan, 1 = deep blue
+  alpha: number;
 }
 
-const LEMON = "244, 201, 93";
+interface MouseState {
+  x: number;
+  y: number;
+  active: number; // 0..1
+}
+
+const CYAN = [0, 212, 255]; // #00d4ff
+const BLUE = [0, 153, 255]; // #0099ff
+const DEEP = [10, 60, 130]; // #0a3c82
 
 export default function AegeanShader() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -54,114 +56,26 @@ export default function AegeanShader() {
     let height = 0;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const mouse: MouseState = { x: 0, y: 0, inside: false };
+    const mouse: MouseState = { x: 0, y: 0, active: 0 };
 
-    // Current and target vertical offset of the shape (in px).
-    // The shape's resting position is centered; the cursor pulls it up
-    // by up to ~25% of the panel height.
-    let currentY = 0;
-    let targetY = 0;
-    // Max lift in px when the cursor is at the very top of the panel.
-    const MAX_LIFT_RATIO = 0.28; // 28% of panel height
+    let lines: SplineLine[] = [];
 
-    // Slight horizontal lean towards the cursor for a more "magnetic"
-    // feel — the shape tilts subtly rather than just translating up.
-    let currentTilt = 0;
-    let targetTilt = 0;
-
-    // Shape parameters (computed on resize). The shape is an organic
-    // blob with a fixed outline — it does NOT morph, only translates.
-    let shapeRadius = 0;
-    let shapeCenterX = 0;
-    let shapeRestY = 0; // resting Y position
-
-    // Pre-rendered offscreen shape mask — we render once on resize
-    // and just translate it each frame. Much cheaper than re-drawing
-    // the gradient + mask every frame.
-    const off = document.createElement("canvas");
-    const offCtx = off.getContext("2d");
-    if (!offCtx) return;
-
-    const renderShapeToOffscreen = () => {
-      // Make the offscreen canvas slightly larger than the visible area
-      // so that the lift never reveals empty edges.
-      const margin = Math.max(80, height * MAX_LIFT_RATIO + 40);
-      off.width = Math.floor(width * dpr);
-      off.height = Math.floor((height + margin * 2) * dpr);
-      offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      offCtx.clearRect(0, 0, width, height + margin * 2);
-
-      // We'll paint the shape at vertical position `margin` inside the
-      // offscreen canvas so it has room to move up without clipping.
-      const cx = width / 2;
-      const cy = margin + shapeRestY;
-
-      // Build the shape as an organic blob: a circle with a few sinusoidal
-      // perturbations on the outline. Fixed outline (no morphing).
-      const points = 64;
-      const baseR = shapeRadius;
-      // Pre-computed perturbation multipliers — fixed, so the shape
-      // outline never changes.
-      const perturbations = [
-        { freq: 2, amp: 0.08, phase: 0 },
-        { freq: 3, amp: 0.05, phase: 1.1 },
-        { freq: 5, amp: 0.03, phase: 2.3 },
-      ];
-
-      offCtx.beginPath();
-      for (let i = 0; i <= points; i++) {
-        const angle = (i / points) * Math.PI * 2;
-        let r = baseR;
-        for (const p of perturbations) {
-          r += baseR * p.amp * Math.sin(angle * p.freq + p.phase);
-        }
-        const x = cx + Math.cos(angle) * r;
-        const y = cy + Math.sin(angle) * r;
-        if (i === 0) offCtx.moveTo(x, y);
-        else offCtx.lineTo(x, y);
+    const seedLines = () => {
+      lines = [];
+      const count = 14; // 14 flowing lines stacked vertically
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1); // 0..1
+        lines.push({
+          baseY: 0.15 + t * 0.7, // spread across the panel
+          amp: 18 + Math.random() * 22,
+          len: 280 + Math.random() * 220,
+          speed: 0.0003 + Math.random() * 0.0006,
+          phase: Math.random() * Math.PI * 2,
+          thickness: 1 + Math.random() * 1.6,
+          hueShift: t, // top lines = cyan, bottom = deep blue
+          alpha: 0.45 + Math.random() * 0.35,
+        });
       }
-      offCtx.closePath();
-
-      // Fill with glossy vertical gradient
-      const grad = offCtx.createLinearGradient(
-        0,
-        cy - baseR,
-        0,
-        cy + baseR
-      );
-      grad.addColorStop(0, "#7ee0ff"); // bright cyan top edge
-      grad.addColorStop(0.2, "#2bb6ee");
-      grad.addColorStop(0.55, "#0e74c4");
-      grad.addColorStop(1, "#052e52"); // deep navy bottom
-      offCtx.fillStyle = grad;
-      offCtx.fill();
-
-      // White highlight on the top edge — clip to the shape path,
-      // then paint a soft white band across the top.
-      offCtx.save();
-      offCtx.clip();
-      const hl = offCtx.createLinearGradient(
-        0,
-        cy - baseR,
-        0,
-        cy - baseR * 0.1
-      );
-      hl.addColorStop(0, "rgba(255, 255, 255, 0.55)");
-      hl.addColorStop(0.6, "rgba(255, 255, 255, 0.15)");
-      hl.addColorStop(1, "rgba(255, 255, 255, 0)");
-      offCtx.fillStyle = hl;
-      offCtx.fillRect(cx - baseR * 1.2, cy - baseR, baseR * 2.4, baseR * 0.9);
-
-      // Tiny inner glow near the very top for the "polished metal" look
-      const glow = offCtx.createRadialGradient(
-        cx, cy - baseR * 0.5, 0,
-        cx, cy - baseR * 0.5, baseR * 0.6
-      );
-      glow.addColorStop(0, "rgba(255, 255, 255, 0.25)");
-      glow.addColorStop(1, "rgba(255, 255, 255, 0)");
-      offCtx.fillStyle = glow;
-      offCtx.fillRect(cx - baseR, cy - baseR, baseR * 2, baseR);
-      offCtx.restore();
     };
 
     const resize = () => {
@@ -172,64 +86,127 @@ export default function AegeanShader() {
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      // Shape: large enough to be a presence, small enough to feel
-      // like a discrete glossy object the cursor can "lift".
-      shapeRadius = Math.min(width * 0.32, height * 0.42);
-      shapeCenterX = width / 2;
-      shapeRestY = height * 0.55;
-
-      renderShapeToOffscreen();
+      seedLines();
     };
 
-    // Background — flat deep navy with a very subtle warm corner glow.
-    // (Static, no breathing — the user wanted the surface calm at rest.)
+    // Sample the Y position of a line at horizontal X, including
+    // mouse bulge contribution.
+    const sampleY = (line: SplineLine, x: number, t: number) => {
+      // Two overlapping sines for organic non-repeating motion
+      let y = line.baseY * height;
+      y += Math.sin((x / line.len) * Math.PI * 2 + t * line.speed * 1000 + line.phase) * line.amp;
+      y += Math.sin((x / (line.len * 0.6)) * Math.PI * 2 + t * line.speed * 700 + line.phase * 1.3) * line.amp * 0.45;
+
+      // Mouse bulge: lift lines near the cursor
+      if (mouse.active > 0.05) {
+        const dx = x - mouse.x;
+        const lineY = y;
+        const dy = lineY - mouse.y;
+        const dist2 = dx * dx + dy * dy;
+        const sigma2 = 220 * 220;
+        const bulge = Math.exp(-dist2 / (2 * sigma2)) * 30 * mouse.active;
+        y -= bulge; // lift upward (negative Y)
+      }
+
+      return y;
+    };
+
+    // Linear interpolation between two RGB triples
+    const lerpColor = (a: number[], b: number[], t: number) => [
+      Math.round(a[0] + (b[0] - a[0]) * t),
+      Math.round(a[1] + (b[1] - a[1]) * t),
+      Math.round(a[2] + (b[2] - a[2]) * t),
+    ];
+
+    // Background: deep dark navy, almost black
     const drawBackground = () => {
       const g = ctx.createLinearGradient(0, 0, 0, height);
-      g.addColorStop(0, "#0a1f33");
-      g.addColorStop(1, "#06182e");
+      g.addColorStop(0, "#06121f");
+      g.addColorStop(0.5, "#04101c");
+      g.addColorStop(1, "#020912");
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, width, height);
 
-      // Faint lemon glow in the top-right corner for warmth
-      const r1x = width * 0.88;
-      const r1y = height * 0.12;
-      const g2 = ctx.createRadialGradient(
-        r1x, r1y, 0,
-        r1x, r1y, Math.max(width, height) * 0.4
-      );
-      g2.addColorStop(0, `rgba(${LEMON}, 0.06)`);
-      g2.addColorStop(1, `rgba(${LEMON}, 0)`);
+      // Subtle radial glow from top-center for depth
+      const cx = width * 0.5;
+      const cy = height * 0.4;
+      const r = Math.max(width, height) * 0.6;
+      const g2 = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g2.addColorStop(0, "rgba(0, 100, 180, 0.15)");
+      g2.addColorStop(1, "rgba(0, 100, 180, 0)");
       ctx.fillStyle = g2;
       ctx.fillRect(0, 0, width, height);
+    };
+
+    // Draw one flowing line with its glow + gradient stroke.
+    // Uses two passes: a wide blurred glow underneath + a crisp stroke on top.
+    const drawLine = (line: SplineLine, t: number) => {
+      const points: { x: number; y: number }[] = [];
+      const step = 6;
+      for (let x = -20; x <= width + 20; x += step) {
+        points.push({ x, y: sampleY(line, x, t) });
+      }
+
+      // Compute stroke color from hueShift (cyan -> blue -> deep)
+      let color: number[];
+      if (line.hueShift < 0.5) {
+        color = lerpColor(CYAN, BLUE, line.hueShift * 2);
+      } else {
+        color = lerpColor(BLUE, DEEP, (line.hueShift - 0.5) * 2);
+      }
+      const colorStr = `${color[0]}, ${color[1]}, ${color[2]}`;
+
+      // Pass 1: wide blurred glow underneath
+      ctx.save();
+      ctx.shadowColor = `rgba(${colorStr}, 0.85)`;
+      ctx.shadowBlur = 18;
+      ctx.strokeStyle = `rgba(${colorStr}, ${line.alpha * 0.7})`;
+      ctx.lineWidth = line.thickness * 1.4;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      points.forEach((p, i) => {
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      // Pass 2: crisp bright core on top (no shadow)
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 255, 255, ${line.alpha * 0.5})`;
+      ctx.lineWidth = line.thickness * 0.55;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      points.forEach((p, i) => {
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Draw all lines with additive blending so overlapping trails
+    // brighten — this is what gives the "motion trails" glow feel.
+    const drawAllLines = (t: number) => {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter"; // additive
+      for (const line of lines) {
+        drawLine(line, t);
+      }
+      ctx.restore();
     };
 
     let lastTs = performance.now();
     const step = (ts: number) => {
       const dt = Math.min(48, ts - lastTs);
       lastTs = ts;
-
-      // Smoothly lerp current towards target (frame-rate independent).
-      // Slower lerp = more "weighty" magnetic feel.
-      const lerpFactor = 1 - Math.pow(0.001, dt / 1000); // ~1s time constant
-      currentY += (targetY - currentY) * lerpFactor;
-      currentTilt += (targetTilt - currentTilt) * lerpFactor;
+      mouse.active *= 0.96;
 
       ctx.clearRect(0, 0, width, height);
       drawBackground();
-
-      // Draw the pre-rendered shape, translated up by currentY.
-      // The offscreen canvas has top margin so we offset accordingly.
-      const margin = Math.max(80, height * MAX_LIFT_RATIO + 40);
-      ctx.save();
-      // Slight horizontal tilt based on cursor X (subtle, premium feel)
-      const tiltDeg = currentTilt * 6; // max 6 degrees
-      ctx.translate(shapeCenterX, shapeRestY - currentY + margin);
-      ctx.rotate((tiltDeg * Math.PI) / 180);
-      ctx.translate(-shapeCenterX, -(shapeRestY + margin));
-      ctx.globalAlpha = 0.95;
-      ctx.drawImage(off, 0, 0, width, height + margin * 2);
-      ctx.restore();
+      drawAllLines(ts);
 
       rafRef.current = requestAnimationFrame(step);
     };
@@ -237,50 +214,22 @@ export default function AegeanShader() {
     const renderStatic = () => {
       ctx.clearRect(0, 0, width, height);
       drawBackground();
-      const margin = Math.max(80, height * MAX_LIFT_RATIO + 40);
-      ctx.globalAlpha = 0.95;
-      ctx.drawImage(off, 0, 0, width, height + margin * 2);
-      ctx.globalAlpha = 1;
+      drawAllLines(0);
     };
 
     const onMouseMove = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
-      if (x < 0 || y < 0 || x > width || y > height) {
-        if (mouse.inside) {
-          mouse.inside = false;
-          targetY = 0;
-          targetTilt = 0;
-        }
-        return;
-      }
+      if (x < -100 || y < -100 || x > width + 100 || y > height + 100) return;
       mouse.x = x;
       mouse.y = y;
-      if (!mouse.inside) mouse.inside = true;
-
-      // Magnetic lift: when the cursor is at the top of the panel,
-      // the shape rises by MAX_LIFT_RATIO * height. When the cursor
-      // is at the bottom, the shape barely lifts (or even dips slightly).
-      const normY = 1 - (y / height); // 0 at bottom, 1 at top
-      targetY = normY * height * MAX_LIFT_RATIO;
-
-      // Subtle horizontal tilt: cursor on the left tilts the shape
-      // slightly leftwards, cursor on the right tilts it rightwards.
-      const normX = (x / width) * 2 - 1; // -1 .. 1
-      targetTilt = normX;
-    };
-
-    const onMouseLeave = () => {
-      mouse.inside = false;
-      targetY = 0;
-      targetTilt = 0;
+      mouse.active = Math.min(1, mouse.active + 0.18);
     };
 
     resize();
     window.addEventListener("resize", resize);
     window.addEventListener("mousemove", onMouseMove, { passive: true });
-    window.addEventListener("mouseout", onMouseLeave, { passive: true });
 
     if (prefersReduced) {
       renderStatic();
@@ -291,7 +240,6 @@ export default function AegeanShader() {
     return () => {
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseout", onMouseLeave);
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
