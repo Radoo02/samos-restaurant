@@ -1,0 +1,56 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Legacy scaffold models — kept for compatibility with the original
+// template, but unused by the Samos app. Safe to leave or remove.
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  title     String
+  content   String?
+  published Boolean  @default(false)
+  authorId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Reservation {
+  id        String   @id @default(cuid())
+  // Contact
+  name      String
+  phone     String
+  email     String?
+  // Reservation details
+  zone      String   // "restaurant" | "terrace"
+  guests    Int
+  duration  Int      // minutes: 60, 120 or 180
+  date      String   // ISO date (YYYY-MM-DD)
+  time      String   // "HH:MM"
+  notes     String?
+  // Workflow
+  status    String   @default("pending") // pending | confirmed | cancelled
+  // i18n: which language the visitor used (de | en | it)
+  lang      String   @default("de")
+  // Audit
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([date, time])
+  @@index([status])
+}
