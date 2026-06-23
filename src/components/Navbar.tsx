@@ -24,7 +24,6 @@ export default function Navbar() {
   const navItems = [
     { label: t.navMenu, href: "#meniu" },
     { label: t.navStory, href: "#poveste" },
-    { label: t.navReserve, href: "#rezervari" },
   ];
 
   return (
