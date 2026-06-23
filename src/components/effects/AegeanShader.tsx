@@ -3,40 +3,27 @@
 import { useEffect, useRef } from "react";
 
 /**
- * AegeanShader — "Motion Trails" effect inspired by Spline.
+ * AegeanShader — Mercedes G-Class inspired premium glossy shape.
  *
- * Multiple curved flowing spline lines undulate organically across the
- * dark panel, leaving a glowing trail behind them. Cyan-to-blue gradient
- * strokes with additive blending create the soft glow typical of motion
- * trail / flowing energy effects.
+ * The deepsea panel now features a single large organic shape with
+ * the look of fresh Mercedes "China Blue" / midnight-blue car paint:
+ *   - Deep almost-black base transitioning to a faint blue tint at top
+ *   - Strong bright white specular highlight along the top edge (like
+ *     showroom lighting on a freshly polished car)
+ *   - A slow-moving light streak sweeping across the surface — the
+ *     classic "spotlight passing over lacquered metal" effect
+ *   - Soft reflection beneath the shape for added depth
  *
- * Mouse subtly influences the wave amplitude (gentle bulge), but the
- * motion is primarily ambient and continuous — the surface is never
- * static.
- *
- * Respects prefers-reduced-motion (renders a single static frame).
+ * The shape is static at rest; the only motion is the slow light
+ * streak sweeping across. The mouse adds a subtle magnetic lift
+ * (preserves the previous interaction behaviour).
  */
-
-interface SplineLine {
-  baseY: number; // baseline Y position (fraction of height)
-  amp: number; // wave amplitude
-  len: number; // wavelength
-  speed: number; // phase advance speed
-  phase: number; // current phase
-  thickness: number;
-  hueShift: number; // 0..1, where 0 = cyan, 1 = deep blue
-  alpha: number;
-}
 
 interface MouseState {
   x: number;
   y: number;
-  active: number; // 0..1
+  inside: boolean;
 }
-
-const CYAN = [0, 212, 255]; // #00d4ff
-const BLUE = [0, 153, 255]; // #0099ff
-const DEEP = [10, 60, 130]; // #0a3c82
 
 export default function AegeanShader() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -56,26 +43,133 @@ export default function AegeanShader() {
     let height = 0;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const mouse: MouseState = { x: 0, y: 0, active: 0 };
+    const mouse: MouseState = { x: 0, y: 0, inside: false };
 
-    let lines: SplineLine[] = [];
+    let currentY = 0;
+    let targetY = 0;
+    const MAX_LIFT_RATIO = 0.22;
 
-    const seedLines = () => {
-      lines = [];
-      const count = 14; // 14 flowing lines stacked vertically
-      for (let i = 0; i < count; i++) {
-        const t = i / (count - 1); // 0..1
-        lines.push({
-          baseY: 0.15 + t * 0.7, // spread across the panel
-          amp: 18 + Math.random() * 22,
-          len: 280 + Math.random() * 220,
-          speed: 0.0003 + Math.random() * 0.0006,
-          phase: Math.random() * Math.PI * 2,
-          thickness: 1 + Math.random() * 1.6,
-          hueShift: t, // top lines = cyan, bottom = deep blue
-          alpha: 0.45 + Math.random() * 0.35,
-        });
+    let currentTilt = 0;
+    let targetTilt = 0;
+
+    let shapeRadius = 0;
+    let shapeCenterX = 0;
+    let shapeRestY = 0;
+
+    // Offscreen pre-rendered shape (rebuilt on resize only)
+    const off = document.createElement("canvas");
+    const offCtx = off.getContext("2d");
+    if (!offCtx) return;
+
+    // Perturbations used to build the organic outline — kept constant
+    // so the shape itself never morphs, only translates.
+    const perturbations = [
+      { freq: 2, amp: 0.07, phase: 0 },
+      { freq: 3, amp: 0.045, phase: 1.1 },
+      { freq: 5, amp: 0.025, phase: 2.3 },
+    ];
+
+    const buildPath = (cx: number, cy: number, baseR: number) => {
+      const points = 80;
+      offCtx.beginPath();
+      for (let i = 0; i <= points; i++) {
+        const angle = (i / points) * Math.PI * 2;
+        let r = baseR;
+        for (const p of perturbations) {
+          r += baseR * p.amp * Math.sin(angle * p.freq + p.phase);
+        }
+        const x = cx + Math.cos(angle) * r;
+        const y = cy + Math.sin(angle) * r;
+        if (i === 0) offCtx.moveTo(x, y);
+        else offCtx.lineTo(x, y);
       }
+      offCtx.closePath();
+    };
+
+    const renderShapeToOffscreen = () => {
+      const margin = Math.max(80, height * MAX_LIFT_RATIO + 60);
+      off.width = Math.floor(width * dpr);
+      off.height = Math.floor((height + margin * 2) * dpr);
+      offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      offCtx.clearRect(0, 0, width, height + margin * 2);
+
+      const cx = width / 2;
+      const cy = margin + shapeRestY;
+      const baseR = shapeRadius;
+
+      // 1. Main fill — Mercedes midnight blue vertical gradient
+      buildPath(cx, cy, baseR);
+      const grad = offCtx.createLinearGradient(0, cy - baseR, 0, cy + baseR);
+      grad.addColorStop(0, "#1a3a5c");   // faint blue tint at top
+      grad.addColorStop(0.25, "#0f2742"); // midnight blue
+      grad.addColorStop(0.6, "#071728");  // very deep navy
+      grad.addColorStop(1, "#020910");    // almost black at bottom
+      offCtx.fillStyle = grad;
+      offCtx.fill();
+
+      // 2. Strong white specular highlight along the top edge
+      offCtx.save();
+      buildPath(cx, cy, baseR);
+      offCtx.clip();
+
+      // Wide soft top highlight
+      const hl1 = offCtx.createLinearGradient(0, cy - baseR, 0, cy - baseR * 0.1);
+      hl1.addColorStop(0, "rgba(255, 255, 255, 0.85)");
+      hl1.addColorStop(0.3, "rgba(255, 255, 255, 0.35)");
+      hl1.addColorStop(0.7, "rgba(180, 220, 255, 0.12)");
+      hl1.addColorStop(1, "rgba(255, 255, 255, 0)");
+      offCtx.fillStyle = hl1;
+      offCtx.fillRect(cx - baseR * 1.2, cy - baseR, baseR * 2.4, baseR * 1.0);
+
+      // Bright thin "ribbon" of light at the very top edge
+      const hl2 = offCtx.createLinearGradient(0, cy - baseR, 0, cy - baseR * 0.7);
+      hl2.addColorStop(0, "rgba(255, 255, 255, 1)");
+      hl2.addColorStop(0.5, "rgba(220, 240, 255, 0.6)");
+      hl2.addColorStop(1, "rgba(255, 255, 255, 0)");
+      offCtx.fillStyle = hl2;
+      offCtx.fillRect(cx - baseR * 1.1, cy - baseR, baseR * 2.2, baseR * 0.3);
+
+      // Inner blue glow near top — gives the paint "depth"
+      const glow = offCtx.createRadialGradient(
+        cx, cy - baseR * 0.4, 0,
+        cx, cy - baseR * 0.4, baseR * 0.7
+      );
+      glow.addColorStop(0, "rgba(80, 150, 220, 0.25)");
+      glow.addColorStop(1, "rgba(80, 150, 220, 0)");
+      offCtx.fillStyle = glow;
+      offCtx.fillRect(cx - baseR, cy - baseR, baseR * 2, baseR * 1.2);
+
+      // Subtle bottom reflection — like the shape is sitting on glass
+      const refl = offCtx.createLinearGradient(0, cy + baseR * 0.5, 0, cy + baseR);
+      refl.addColorStop(0, "rgba(60, 110, 180, 0)");
+      refl.addColorStop(1, "rgba(60, 110, 180, 0.18)");
+      offCtx.fillStyle = refl;
+      offCtx.fillRect(cx - baseR, cy + baseR * 0.5, baseR * 2, baseR * 0.5);
+
+      offCtx.restore();
+
+      // 3. Crisp edge highlight along the top arc — polished metal edge
+      offCtx.save();
+      offCtx.beginPath();
+      const arcStart = Math.PI * 1.1;
+      const arcEnd = Math.PI * 1.9;
+      for (let i = 0; i <= 50; i++) {
+        const t = i / 50;
+        const angle = arcStart + (arcEnd - arcStart) * t;
+        let r = baseR + 0.5;
+        for (const p of perturbations) {
+          r += baseR * p.amp * Math.sin(angle * p.freq + p.phase);
+        }
+        const x = cx + Math.cos(angle) * r;
+        const y = cy + Math.sin(angle) * r;
+        if (i === 0) offCtx.moveTo(x, y);
+        else offCtx.lineTo(x, y);
+      }
+      offCtx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+      offCtx.lineWidth = 1.5;
+      offCtx.lineCap = "round";
+      offCtx.stroke();
+      offCtx.restore();
     };
 
     const resize = () => {
@@ -86,115 +180,90 @@ export default function AegeanShader() {
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      seedLines();
+
+      shapeRadius = Math.min(width * 0.34, height * 0.44);
+      shapeCenterX = width / 2;
+      shapeRestY = height * 0.55;
+
+      renderShapeToOffscreen();
     };
 
-    // Sample the Y position of a line at horizontal X, including
-    // mouse bulge contribution.
-    const sampleY = (line: SplineLine, x: number, t: number) => {
-      // Two overlapping sines for organic non-repeating motion
-      let y = line.baseY * height;
-      y += Math.sin((x / line.len) * Math.PI * 2 + t * line.speed * 1000 + line.phase) * line.amp;
-      y += Math.sin((x / (line.len * 0.6)) * Math.PI * 2 + t * line.speed * 700 + line.phase * 1.3) * line.amp * 0.45;
-
-      // Mouse bulge: lift lines near the cursor
-      if (mouse.active > 0.05) {
-        const dx = x - mouse.x;
-        const lineY = y;
-        const dy = lineY - mouse.y;
-        const dist2 = dx * dx + dy * dy;
-        const sigma2 = 220 * 220;
-        const bulge = Math.exp(-dist2 / (2 * sigma2)) * 30 * mouse.active;
-        y -= bulge; // lift upward (negative Y)
-      }
-
-      return y;
-    };
-
-    // Linear interpolation between two RGB triples
-    const lerpColor = (a: number[], b: number[], t: number) => [
-      Math.round(a[0] + (b[0] - a[0]) * t),
-      Math.round(a[1] + (b[1] - a[1]) * t),
-      Math.round(a[2] + (b[2] - a[2]) * t),
-    ];
-
-    // Background: deep dark navy, almost black
+    // Background — very deep almost-black navy (Mercedes showroom shadow)
     const drawBackground = () => {
       const g = ctx.createLinearGradient(0, 0, 0, height);
-      g.addColorStop(0, "#06121f");
-      g.addColorStop(0.5, "#04101c");
-      g.addColorStop(1, "#020912");
+      g.addColorStop(0, "#040a14");
+      g.addColorStop(0.5, "#02060d");
+      g.addColorStop(1, "#010305");
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, width, height);
 
-      // Subtle radial glow from top-center for depth
+      // Faint cool glow from the top — ceiling light in a showroom
       const cx = width * 0.5;
-      const cy = height * 0.4;
-      const r = Math.max(width, height) * 0.6;
+      const cy = height * 0.15;
+      const r = Math.max(width, height) * 0.5;
       const g2 = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-      g2.addColorStop(0, "rgba(0, 100, 180, 0.15)");
-      g2.addColorStop(1, "rgba(0, 100, 180, 0)");
+      g2.addColorStop(0, "rgba(60, 120, 200, 0.10)");
+      g2.addColorStop(1, "rgba(60, 120, 200, 0)");
       ctx.fillStyle = g2;
       ctx.fillRect(0, 0, width, height);
     };
 
-    // Draw one flowing line with its glow + gradient stroke.
-    // Uses two passes: a wide blurred glow underneath + a crisp stroke on top.
-    const drawLine = (line: SplineLine, t: number) => {
-      const points: { x: number; y: number }[] = [];
-      const step = 6;
-      for (let x = -20; x <= width + 20; x += step) {
-        points.push({ x, y: sampleY(line, x, t) });
-      }
+    // Moving light streak — sweeps slowly left-to-right across the
+    // surface of the shape (spotlight passing over car paint).
+    const drawLightStreak = (t: number, shapeOffsetY: number, tilt: number) => {
+      const margin = Math.max(80, height * MAX_LIFT_RATIO + 60);
+      const cx = shapeCenterX;
+      const cy = shapeRestY - shapeOffsetY + margin;
+      const baseR = shapeRadius;
 
-      // Compute stroke color from hueShift (cyan -> blue -> deep)
-      let color: number[];
-      if (line.hueShift < 0.5) {
-        color = lerpColor(CYAN, BLUE, line.hueShift * 2);
-      } else {
-        color = lerpColor(BLUE, DEEP, (line.hueShift - 0.5) * 2);
-      }
-      const colorStr = `${color[0]}, ${color[1]}, ${color[2]}`;
+      const cycle = 9000; // 9 seconds per sweep
+      const phase = (t % cycle) / cycle;
+      const streakX = cx - baseR * 1.5 + phase * baseR * 3;
 
-      // Pass 1: wide blurred glow underneath
       ctx.save();
-      ctx.shadowColor = `rgba(${colorStr}, 0.85)`;
-      ctx.shadowBlur = 18;
-      ctx.strokeStyle = `rgba(${colorStr}, ${line.alpha * 0.7})`;
-      ctx.lineWidth = line.thickness * 1.4;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
+      ctx.translate(cx, cy);
+      ctx.rotate((tilt * 6 * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+
+      // Re-build the shape path on the main canvas to clip
+      const points = 80;
       ctx.beginPath();
-      points.forEach((p, i) => {
-        if (i === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
-      });
-      ctx.stroke();
-      ctx.restore();
-
-      // Pass 2: crisp bright core on top (no shadow)
-      ctx.save();
-      ctx.strokeStyle = `rgba(255, 255, 255, ${line.alpha * 0.5})`;
-      ctx.lineWidth = line.thickness * 0.55;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.beginPath();
-      points.forEach((p, i) => {
-        if (i === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
-      });
-      ctx.stroke();
-      ctx.restore();
-    };
-
-    // Draw all lines with additive blending so overlapping trails
-    // brighten — this is what gives the "motion trails" glow feel.
-    const drawAllLines = (t: number) => {
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter"; // additive
-      for (const line of lines) {
-        drawLine(line, t);
+      for (let i = 0; i <= points; i++) {
+        const angle = (i / points) * Math.PI * 2;
+        let r = baseR;
+        for (const p of perturbations) {
+          r += baseR * p.amp * Math.sin(angle * p.freq + p.phase);
+        }
+        const x = cx + Math.cos(angle) * r;
+        const y = cy + Math.sin(angle) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
       }
+      ctx.closePath();
+      ctx.clip();
+
+      // Vertical streak with strong white core
+      const streakGrad = ctx.createLinearGradient(
+        streakX - 60, 0,
+        streakX + 60, 0
+      );
+      streakGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      streakGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.35)");
+      streakGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = streakGrad;
+      ctx.fillRect(streakX - 60, cy - baseR, 120, baseR * 2);
+
+      // Bright thin center line of the streak
+      const centerGrad = ctx.createLinearGradient(
+        streakX - 12, 0,
+        streakX + 12, 0
+      );
+      centerGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      centerGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.75)");
+      centerGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = centerGrad;
+      ctx.fillRect(streakX - 12, cy - baseR, 24, baseR * 2);
+
       ctx.restore();
     };
 
@@ -202,11 +271,26 @@ export default function AegeanShader() {
     const step = (ts: number) => {
       const dt = Math.min(48, ts - lastTs);
       lastTs = ts;
-      mouse.active *= 0.96;
+
+      const lerpFactor = 1 - Math.pow(0.001, dt / 1000);
+      currentY += (targetY - currentY) * lerpFactor;
+      currentTilt += (targetTilt - currentTilt) * lerpFactor;
 
       ctx.clearRect(0, 0, width, height);
       drawBackground();
-      drawAllLines(ts);
+
+      // Draw the pre-rendered glossy shape
+      const margin = Math.max(80, height * MAX_LIFT_RATIO + 60);
+      ctx.save();
+      ctx.translate(shapeCenterX, shapeRestY - currentY + margin);
+      ctx.rotate((currentTilt * 6 * Math.PI) / 180);
+      ctx.translate(-shapeCenterX, -(shapeRestY + margin));
+      ctx.globalAlpha = 1;
+      ctx.drawImage(off, 0, 0, width, height + margin * 2);
+      ctx.restore();
+
+      // Draw the moving light streak on top, clipped to the shape
+      drawLightStreak(ts, currentY, currentTilt);
 
       rafRef.current = requestAnimationFrame(step);
     };
@@ -214,22 +298,43 @@ export default function AegeanShader() {
     const renderStatic = () => {
       ctx.clearRect(0, 0, width, height);
       drawBackground();
-      drawAllLines(0);
+      const margin = Math.max(80, height * MAX_LIFT_RATIO + 60);
+      ctx.drawImage(off, 0, 0, width, height + margin * 2);
+      drawLightStreak(0, 0, 0);
     };
 
     const onMouseMove = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
-      if (x < -100 || y < -100 || x > width + 100 || y > height + 100) return;
+      if (x < 0 || y < 0 || x > width || y > height) {
+        if (mouse.inside) {
+          mouse.inside = false;
+          targetY = 0;
+          targetTilt = 0;
+        }
+        return;
+      }
       mouse.x = x;
       mouse.y = y;
-      mouse.active = Math.min(1, mouse.active + 0.18);
+      if (!mouse.inside) mouse.inside = true;
+
+      const normY = 1 - (y / height);
+      targetY = normY * height * MAX_LIFT_RATIO;
+      const normX = (x / width) * 2 - 1;
+      targetTilt = normX;
+    };
+
+    const onMouseLeave = () => {
+      mouse.inside = false;
+      targetY = 0;
+      targetTilt = 0;
     };
 
     resize();
     window.addEventListener("resize", resize);
     window.addEventListener("mousemove", onMouseMove, { passive: true });
+    window.addEventListener("mouseout", onMouseLeave, { passive: true });
 
     if (prefersReduced) {
       renderStatic();
@@ -240,6 +345,7 @@ export default function AegeanShader() {
     return () => {
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseout", onMouseLeave);
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
